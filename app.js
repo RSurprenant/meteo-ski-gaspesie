@@ -178,19 +178,22 @@
     const debut = `${E.auj.jour}T${String(E.auj.h).padStart(2, "0")}:00`;
     const T = [...new Set([...Object.keys(z.S), ...Object.keys(z.B)])].filter(t => t >= debut).sort().slice(0, choix.plage), S = T.map(t => z.S[t]), B = T.map(t => z.B[t]), n = T.length;
     const boite = $(".graphiques"), lect = $(".lecture"); if (!n) { lect.textContent = "Données non disponibles."; return; }
+    const cn = L.cumul(S.map(o => o && L.neigeCm(o, C))), cp = L.cumul(B.map(o => o && L.pluieMm(o)));
+    const depuis = `${esc(nomJour(T[0].slice(0, 10), { weekday: "short", day: "numeric" }))}, ${+T[0].slice(11, 13)} h`;
     const defs = [
       { nom: "Température (°C)", s: [["Sommet", "--s1", S.map(o => o && o.temperature_2m)], ["Base", "--s2", B.map(o => o && o.temperature_2m)]], zero: 1 },
       { nom: "Vent au sommet (km/h)", s: [["Soutenu", "--s1", S.map(o => o && o.wind_speed_10m)], ["Rafales", "--s2", S.map(o => o && o.wind_gusts_10m)]], min: 0, fleches: 1 },
       { nom: "Précipitations par heure (neige cm, pluie mm)", s: [["Neige au sommet", "--s1", S.map(o => o && L.neigeCm(o, C))], ["Pluie à la base", "--s2", B.map(o => o && L.pluieMm(o))]], min: 0, barres: 1, plancher: 2 },
+      { nom: `Accumulation depuis ${depuis} (neige cm, pluie mm)`, s: [["Neige au sommet", "--s1", cn, "cm"], ["Pluie à la base", "--s2", cp, "mm"]], min: 0, plancher: 5, fin: 1 },
       { nom: "Nuages au sommet (%)", s: [["Nuages", "--s1", S.map(o => o && o.cloud_cover)]], min: 0, max: 100, aire: 1 }
     ];
-    boite.innerHTML = defs.map((d, i) => `<div class="graphe"><h4>${d.nom}</h4>${d.s.length > 1 ? `<div class="legende">${d.s.map(x => `<span><i style="background:var(${x[1]})"></i>${x[0]}</span>`).join("")}${d.fleches ? "<span>Flèches : où va le vent</span>" : ""}</div>` : ""}<svg data-g="${i}" role="img" aria-label="${d.nom}, chiffres dans le tableau plus bas"></svg></div>`).join("");
+    boite.innerHTML = defs.map((d, i) => `<div class="graphe"><h4>${d.nom}</h4>${d.s.length > 1 ? `<div class="legende">${d.s.map(x => `<span><i style="background:var(${x[1]})"></i>${x[0]}${d.fin ? ` : <strong>${ok(x[2][n - 1]) ? nb(x[2][n - 1], x[2][n - 1] < 10 ? 1 : 0) + " " + x[3] : "–"}</strong>` : ""}</span>`).join("")}${d.fleches ? "<span>Flèches : où va le vent</span>" : ""}</div>` : ""}<svg data-g="${i}" role="img" aria-label="${d.nom}, chiffres dans le tableau plus bas"></svg></div>`).join("");
     const G = 34, D = 8, H = 164, bas = 128;
-    const lire = i => { const o = S[i], b = B[i]; lect.innerHTML = `<strong>${esc(nomJour(T[i].slice(0, 10), { weekday: "long", day: "numeric" }))}, ${+T[i].slice(11, 13)} h</strong> (${o ? o.m.toUpperCase() : "–"})<br>` + (o ? `Sommet ${nb(o.temperature_2m)}°, base ${nb(b && b.temperature_2m)}°. Vent ${esc(L.cardinal(o.wind_direction_10m))} ${nb(o.wind_speed_10m)}, rafales ${nb(o.wind_gusts_10m)} km/h. Neige ${nb(L.neigeCm(o, C), 1)} cm, pluie ${nb(b && L.pluieMm(b), 1)} mm.` : ""); };
+    const lire = i => { const o = S[i], b = B[i]; lect.innerHTML = `<strong>${esc(nomJour(T[i].slice(0, 10), { weekday: "long", day: "numeric" }))}, ${+T[i].slice(11, 13)} h</strong> (${o ? o.m.toUpperCase() : "–"})<br>` + (o ? `Sommet ${nb(o.temperature_2m)}°, base ${nb(b && b.temperature_2m)}°. Vent ${esc(L.cardinal(o.wind_direction_10m))} ${nb(o.wind_speed_10m)}, rafales ${nb(o.wind_gusts_10m)} km/h. Neige ${nb(L.neigeCm(o, C), 1)} cm, pluie ${nb(b && L.pluieMm(b), 1)} mm.<br>Accumulé : neige ${nb(cn[i], 1)} cm, pluie ${nb(cp[i], 1)} mm.` : ""); };
     function tracer() {
       boite.querySelectorAll("svg").forEach(svg => {
         const d = defs[+svg.dataset.g], W = svg.clientWidth || 340, v = d.s.flatMap(x => x[2]).filter(ok);
-        let lo = d.min ?? Math.floor((Math.min(...v, 0) - 1) / 5) * 5, hi = d.max ?? Math.max(d.plancher || 0, Math.ceil((Math.max(...v, d.zero ? 0 : 10 * !d.barres) + .01) / (d.barres ? 1 : 5)) * (d.barres ? 1 : 5)); if (hi <= lo) hi = lo + 5;
+        let lo = d.min ?? Math.floor((Math.min(...v, 0) - 1) / 5) * 5, hi = d.max ?? Math.max(d.plancher || 0, Math.ceil((Math.max(...v, d.zero ? 0 : d.fin ? 0 : 10 * !d.barres) + .01) / (d.barres ? 1 : 5)) * (d.barres ? 1 : 5)); if (hi <= lo) hi = lo + 5;
         const haut = d.fleches ? 24 : 8, X = i => G + (n > 1 ? i / (n - 1) : 0) * (W - G - D), Y = y => bas - (y - lo) / (hi - lo) * (bas - haut); let s = "";
         T.forEach((t, i) => { if (S[i] && S[i].m === "gdps" && (!i || !S[i - 1] || S[i - 1].m !== "gdps")) s += `<rect x="${X(i)}" y="${haut}" width="${W - D - X(i)}" height="${bas - haut}" fill="var(--bande)"/>${d.fleches ? "" : `<text x="${X(i) + 4}" y="${haut + 13}">tendance</text>`}`; });
         for (const y of [lo, (lo + hi) / 2, hi]) s += `<line x1="${G}" x2="${W - D}" y1="${Y(y)}" y2="${Y(y)}" stroke="var(--trait)"/><text x="${G - 5}" y="${Y(y) + 4}" text-anchor="end">${nb(y, y % 1 ? 1 : 0)}</text>`;
@@ -208,7 +211,7 @@
       });
     }
     lire(0); if (suivi) suivi.disconnect(); suivi = new ResizeObserver(tracer); suivi.observe(boite);
-    $("#tableau").innerHTML = `<table class="table"><thead><tr><th>Heure</th><th>Sommet °C</th><th>Base °C</th><th>Vent</th><th>Rafales</th><th>Dir.</th><th>Neige cm</th><th>Pluie mm</th><th>Nuages %</th><th>Modèle</th></tr></thead><tbody>${T.map((t, i) => { const o = S[i], b = B[i]; return `<tr><td>${esc(nomJour(t.slice(0, 10), { weekday: "short", day: "numeric" }))}, ${+t.slice(11, 13)} h</td>` + (o ? `<td>${nb(o.temperature_2m, 1)}</td><td>${nb(b && b.temperature_2m, 1)}</td><td>${nb(o.wind_speed_10m)}</td><td>${nb(o.wind_gusts_10m)}</td><td>${L.cardinal(o.wind_direction_10m)}</td><td>${nb(L.neigeCm(o, C), 1)}</td><td>${nb(b && L.pluieMm(b), 1)}</td><td>${nb(o.cloud_cover)}</td><td>${o.m.toUpperCase()}</td>` : '<td colspan="9">–</td>') + "</tr>"; }).join("")}</tbody></table>`;
+    $("#tableau").innerHTML = `<table class="table"><thead><tr><th>Heure</th><th>Sommet °C</th><th>Base °C</th><th>Vent</th><th>Rafales</th><th>Dir.</th><th>Neige cm</th><th>Pluie mm</th><th>Neige accum.</th><th>Pluie accum.</th><th>Nuages %</th><th>Modèle</th></tr></thead><tbody>${T.map((t, i) => { const o = S[i], b = B[i]; return `<tr><td>${esc(nomJour(t.slice(0, 10), { weekday: "short", day: "numeric" }))}, ${+t.slice(11, 13)} h</td>` + (o ? `<td>${nb(o.temperature_2m, 1)}</td><td>${nb(b && b.temperature_2m, 1)}</td><td>${nb(o.wind_speed_10m)}</td><td>${nb(o.wind_gusts_10m)}</td><td>${L.cardinal(o.wind_direction_10m)}</td><td>${nb(L.neigeCm(o, C), 1)}</td><td>${nb(b && L.pluieMm(b), 1)}</td><td>${nb(cn[i], 1)}</td><td>${nb(cp[i], 1)}</td><td>${nb(o.cloud_cover)}</td><td>${o.m.toUpperCase()}</td>` : '<td colspan="11">–</td>') + "</tr>"; }).join("")}</tbody></table>`;
   }
 
   /* ---------- Navigation ---------- */

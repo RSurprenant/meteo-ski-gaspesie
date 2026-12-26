@@ -91,6 +91,13 @@
   /* Palier de neige : 0 (peu) à 3 (gros). Comparé au chiffre arrondi affiché. */
   const palier = (cm, c) => ok(cm) ? (c.neige || [5, 15, 30]).filter(q => Math.round(cm) >= q).length : 0;
 
+  /* Cumul heure par heure à partir de 0 à la première heure. Après un trou, plus de cumul :
+     un total incomplet aurait l'air exact. */
+  function cumul(valeurs) {
+    let total = 0;
+    return valeurs.map((v, i) => { if (i) total = total === null || !ok(v) ? null : total + v; else if (!ok(v)) total = null; return total; });
+  }
+
   /* 7 derniers jours, aujourd'hui compris jusqu'à l'heure h. HRDPS seulement.
      L'heure 01:00 couvre 0 h à 1 h : un jour va donc de 01:00 à 00:00 le lendemain. */
   function recents(S, B, auj, h, c) {
@@ -124,5 +131,5 @@
   }
   const cardinal = d => ok(d) ? ["N", "NE", "E", "SE", "S", "SO", "O", "NO"][Math.round(d / 45) % 8] : "";
 
-  g.LOGIQUE = { MODELES, VARS, ok, ressenti, fusion, jour, drapeaux, dateDecalee, fenetreSki, fenetre24, neigeCm, pluieMm, palier, recents, dansPolygone, cardinal };
+  g.LOGIQUE = { MODELES, VARS, ok, ressenti, fusion, jour, drapeaux, dateDecalee, fenetreSki, fenetre24, neigeCm, pluieMm, palier, cumul, recents, dansPolygone, cardinal };
 })(typeof window !== "undefined" ? window : globalThis);
