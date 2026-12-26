@@ -21,7 +21,7 @@
   /* ---------- Téléchargement ---------- */
   async function json(u) {
     const a = new AbortController(), t = setTimeout(() => a.abort(), 25000);
-    try { const r = await fetch(u, { signal: a.signal }); const j = await r.json(); if (!r.ok || j.error) throw new Error(j.reason || r.status); return j; }
+    try { const r = await fetch(u, { signal: a.signal, cache: "no-store" }); const j = await r.json(); if (!r.ok || j.error) throw new Error(j.reason || r.status); return j; }
     finally { clearTimeout(t); }
   }
   const signature = JSON.stringify(C.zones.map(z => [z.base, z.sommet]));
@@ -51,12 +51,12 @@
       }
       const r = p.report;
       return { etat: Date.parse(r.validUntil) < Date.now() ? "expire" : "ok", geom: g && g.geom, titre: r.title, url: p.url, emis: Date.parse(r.dateIssued), fin: Date.parse(r.validUntil),
-        jours: Object.fromEntries((r.dangerRatings || []).map(d => [local(new Date(d.date.value)).jour, ["alp", "tln", "btl"].map(k => d.ratings[k]).filter(Boolean).map(x => ({ nom: x.display, v: x.rating.value, txt: x.rating.display }))])) };
+        jours: Object.fromEntries((r.dangerRatings || []).map(d => [local(new Date(d.date.value)).jour, [["alp", "Alpin"], ["tln", "Limite forestière"], ["btl", "Sous la limite"]].filter(([k]) => d.ratings[k]).map(([k, nom]) => ({ nom, v: d.ratings[k].rating.value, txt: d.ratings[k].rating.display }))])) };
     } catch { return { etat: "erreur" }; }
   }
 
   /* ---------- État ---------- */
-  let E = null, choix = { jour: null, tri: "proche", plage: 48 };
+  let E = null, choix = { jour: null, tri: "proche", plage: 48, aide: false };
   async function charger(force) {
     $("#recharger").disabled = true; if (!E) $("#sorties").textContent = "Chargement des prévisions…";
     const [h, r, g, b] = await Promise.all([modele("hrdps", force), modele("rdps", force), modele("gdps", force), bulletin()]);
@@ -75,20 +75,31 @@
   const puces = d => d.map(f => `<span class="puce ${f.niveau}" title="${esc(f.txt)}">${esc(f.nom)}<span hidden> ${f.niveau}</span></span>`).join("");
   const temp = r => nb(r.tMin) === nb(r.tMax) ? nb(r.tMax) + "°" : `${nb(r.tMin)} à ${nb(r.tMax)}°`;
   const neige = r => `n${L.palier(r.neige, C)}`;
-  const [n1, n2, n3] = C.neige || [5, 15, 30];
-  const tombee = p => p.complet ? `<strong>${nb(p.neige)} cm</strong> tombés en 7 jours${p.degelSommet ? `, dégel au sommet ${p.degelSommet}&nbsp;h` : ""}` : "Neige des 7 derniers jours non disponible";
+  const tombee = p => p.complet ? `<strong>${nb(p.neige)} cm</strong> tombés en 7 jours${p.degelSommet ? `, dégel ${p.degelSommet}&nbsp;h` : ""}` : "7 derniers jours non disponibles";
   const nomsModeles = r => r.modeles.map(m => m.toUpperCase()).join(" + ");
   const etatBul = z => z.bul === false ? "Aucun bulletin pour ce secteur – évaluez le terrain vous-même" : z.bul === null ? "Couverture du bulletin non vérifiée – consultez Avalanche Québec" : "";
+  const courtBul = z => z.bul === false ? "Aucun bulletin" : z.bul === null ? "Bulletin non vérifié" : "";
   function blocBulletin(j) {
-    const b = E.b, src = `<a href="${lien(b.url || C.liens.bulletin)}">Lire le bulletin complet</a>`;
+    const b = E.b, src = `<a href="${lien(b.url || C.liens.bulletin)}">Bulletin complet</a>`;
     let c;
     if (b.etat === "erreur" || b.etat === "absent") c = `<p>Le bulletin n'a pas pu être chargé. <a href="${lien(C.liens.bulletin)}">Le consulter sur le site d'Avalanche Québec</a></p>`;
     else if (b.etat === "expire") c = `<p>Le dernier bulletin est expiré depuis ${esc(heureDe(b.fin))}. ${src}</p>`;
     else {
-      const q = b.jours[j];
-      c = (q ? `<div class="cotes">${q.map(x => `<span style="--c:${COULEURS[x.v] || "#9aa8ae"}">${esc(x.nom)} : <strong>${esc(x.txt)}</strong></span>`).join("")}</div>` : "<p>Pas encore de cote pour ce jour.</p>") + `<p>Émis ${esc(heureDe(b.emis))}. ${src}</p>`;
+      const q = (b.jours[j] || []).reduce((a, x) => { const d = a[a.length - 1]; if (d && d.txt === x.txt) d.nom += " et " + x.nom.toLowerCase(); else a.push({ ...x }); return a; }, []); // bandes voisines de même cote
+      c = (q.length ? `<div class="cotes">${q.map(x => `<span style="--c:${COULEURS[x.v] || "#9aa8ae"}">${esc(x.nom)} : <strong>${esc(x.txt)}</strong></span>`).join("")}</div>` : "<p>Pas encore de cote pour ce jour.</p>") + `<p class="emis">Émis ${esc(heureDe(b.emis))}. ${src}</p>`;
     }
-    return `<div class="bulletin"><h3>Avalanche Québec – Chic-Chocs, ${esc(nomJour(j, { weekday: "long", day: "numeric" }))}</h3>${c}</div>`;
+    return `<div class="bulletin"><h3>Avalanche Québec, Chic-Chocs, ${esc(nomJour(j, { weekday: "short", day: "numeric" }))}</h3>${c}</div>`;
+  }
+  const sortie = m => { const x = E.M[m]; return m.toUpperCase() + " " + (x.vide ? "indisponible" : x.sortie ? esc(heureDe(x.sortie)) : "heure inconnue"); };
+  function aide() {
+    const s = C.seuils, n = C.neige || [5, 15, 30];
+    return `<details class="aide" ${choix.aide ? "open" : ""}><summary>Comment lire</summary><div>
+      <p class="cle">Neige nouvelle : <span class="n1">${n[0]} cm et +</span> <span class="n2">${n[1]} cm et +</span> <span class="n3">${n[2]} cm et +</span></p>
+      <p><strong>Neige</strong> : au sommet, 24 h jusqu'à ${C.heureFin} h. <strong>Vent, rafales et température</strong> : au sommet, de ${C.heureDebut} h à ${C.heureFin} h.</p>
+      <p><strong>Tombés en 7 jours</strong> : aujourd'hui et les 6 jours d'avant, selon le modèle, sans tassement ni fonte. Les heures de dégel sont celles au sommet.</p>
+      <p><strong>Drapeaux</strong> (jaune / rouge) : vent ${s.vent.jaune} / ${s.vent.rouge} km/h, rafales ${s.rafales.jaune} / ${s.rafales.rouge} km/h, pluie ${nb(s.pluie.jaune, 1)} / ${nb(s.pluie.rouge)} mm, ressenti ${nb(s.ressenti.jaune)} / ${nb(s.ressenti.rouge)}, dégel à la base / au sommet, neige + vent dès ${s.neigeVent.neige} cm et ${s.neigeVent.vent} km/h.</p>
+      <p><strong>Tendance</strong> (contour pointillé) : modèle GDPS, trop grossier pour décider.</p>
+      <p><strong>Sorties des modèles</strong> : ${L.MODELES.map(sortie).join(", ")}.</p></div></details>`;
   }
   function alertes() {
     const a = [], M = E.M;
@@ -100,7 +111,7 @@
       else if (x.echec) a.push(`${N} : mise à jour impossible, données téléchargées ${heureDe(x.pris)}.`);
     }
     $("#alertes").innerHTML = a.map(t => `<p class="alerte">${esc(t)}</p>`).join("");
-    $("#sorties").textContent = "Sorties des modèles : " + L.MODELES.map(m => m.toUpperCase() + " " + (M[m].vide ? "indisponible" : M[m].sortie ? heureDe(M[m].sortie) : "heure inconnue")).join(" · ");
+    $("#sorties").innerHTML = L.MODELES.map((m, i) => `<span${i ? ' class="grand"' : ""}>${i ? " · " : ""}${sortie(m)}</span>`).join("");
   }
 
   /* ---------- Accueil ---------- */
@@ -116,19 +127,19 @@
     const lignes = zs.map(z => {
       const r = z.J[i];
       return `<li class="ligne ${r.tendance ? "pale" : ""}"><a href="#zone-${z.id}"><h3>${esc(z.nom)}<small>${z.base[2]}–${z.sommet[2]} m</small></h3>` +
-        (r.complet ? `<div class="val neige ${neige(r)}">${nb(r.neige)} cm<small>neige 24 h</small></div><div class="val">${nb(r.vent)} / ${nb(r.rafales)}<small>vent / rafales km/h</small></div><div class="val">${temp(r)}<small>au sommet</small></div><div class="puces">${puces(r.drapeaux) || "Aucun seuil dépassé"}</div>` : `<div class="puces">Données non disponibles pour ce jour</div>`) +
-        `<div class="tombee">${tombee(z.P)}</div>` +
-        (etatBul(z) ? `<div class="sansbulletin">${esc(etatBul(z))}</div>` : "") + "</a></li>";
+        (r.complet ? `<div class="val neige ${neige(r)}">${nb(r.neige)} cm<small>neige 24 h</small></div><div class="val">${nb(r.vent)} / ${nb(r.rafales)}<small>vent / rafales km/h</small></div><div class="val">${temp(r)}<small>au sommet</small></div>${r.drapeaux.length ? `<div class="puces">${puces(r.drapeaux)}</div>` : ""}` : `<div class="puces">Données non disponibles pour ce jour</div>`) +
+        `<div class="infos"><span>${tombee(z.P)}</span>${r.complet && !r.drapeaux.length ? "<span>Aucun seuil dépassé</span>" : ""}${courtBul(z) ? `<span class="sansbulletin">${courtBul(z)}</span>` : ""}</div></a></li>`;
     }).join("");
     const grille = `<table class="grille"><thead><tr><th>Zone</th>${E.jours.map((j, k) => { const x = E.zones[0].J[k]; return `<th><button class="jour" data-jour="${j}" aria-pressed="${j === choix.jour}">${esc(nomJour(j, { weekday: "long", day: "numeric" }))}</button><small>${x.complet ? nomsModeles(x) + (x.tendance ? ", tendance" : "") : "–"}</small></th>`; }).join("")}</tr></thead><tbody>` +
-      zs.map(z => `<tr><th scope="row"><a href="#zone-${z.id}">${esc(z.nom)}</a><small>${z.base[2]}–${z.sommet[2]} m</small><div class="tombee">${tombee(z.P)}</div>${etatBul(z) ? `<small>${esc(etatBul(z))}</small>` : ""}</th>` + z.J.map(r => `<td class="${r.tendance ? "pale" : ""}">` + (r.complet ? `<div class="neige ${neige(r)}"><small>Neige</small> ${nb(r.neige)} cm</div><dl class="chiffres"><dt>Vent</dt><dd>${nb(r.vent)} km/h</dd><dt>Rafales</dt><dd>${nb(r.rafales)} km/h</dd><dt>Temp.</dt><dd>${temp(r)}</dd></dl><div class="puces">${puces(r.drapeaux)}</div>` : "–") + "</td>").join("") + "</tr>").join("") + "</tbody></table>";
+      zs.map(z => `<tr><th scope="row" class="zone"><a href="#zone-${z.id}">${esc(z.nom)}</a><small>${z.base[2]}–${z.sommet[2]} m</small><div class="tombee">${tombee(z.P)}</div>${courtBul(z) ? `<small>${courtBul(z)}</small>` : ""}</th>` + z.J.map(r => `<td class="${r.tendance ? "pale" : ""}">` + (r.complet ? `<div class="neige ${neige(r)}"><small>Neige</small> ${nb(r.neige)} cm</div><dl class="chiffres"><dt>Vent</dt><dd>${nb(r.vent)} km/h</dd><dt>Rafales</dt><dd>${nb(r.rafales)} km/h</dd><dt>Temp.</dt><dd>${temp(r)}</dd></dl><div class="puces">${puces(r.drapeaux)}</div>` : "–") + "</td>").join("") + "</tr>").join("") + "</tbody></table>";
     const x = E.zones[0].J[i];
     $("#accueil").innerHTML = `<div class="onglets" role="tablist" aria-label="Jour">${onglets}</div>
       <div class="barre"><h2 class="jourseul">${esc(nomJour(choix.jour, { weekday: "long", day: "numeric", month: "long" }))}</h2>
       <div class="tri" role="group" aria-label="Trier les zones"><button data-tri="proche" aria-pressed="${choix.tri === "proche"}">Plus proche</button><button data-tri="neige" aria-pressed="${choix.tri === "neige"}">Neige prévue</button><button data-tri="tombee" aria-pressed="${choix.tri === "tombee"}">Neige tombée</button></div>
-      <p><span class="jourseul">${x.complet ? esc(nomsModeles(x)) + (x.tendance ? " : tendance seulement, modèle trop grossier pour décider. " : ". ") : ""}</span>Vent, rafales et température au sommet, de ${C.heureDebut} h à ${C.heureFin} h. Neige : 24 h jusqu'à ${C.heureFin} h. Neige tombée : aujourd'hui et les 6 jours d'avant, selon le modèle ; ni tassement ni fonte.<span class="grand"> Cliquer sur un jour pour voir son bulletin.</span></p>
-      <p class="cle">Neige nouvelle : <span class="n1">${n1} cm et +</span> <span class="n2">${n2} cm et +</span> <span class="n3">${n3} cm et +</span></p></div>
-      ${blocBulletin(choix.jour)}<ul class="lignes">${lignes}</ul>${grille}`;
+      ${x.tendance ? `<p class="jourseul">${esc(nomsModeles(x))} : tendance seulement, modèle trop grossier pour décider.</p>` : ""}</div>
+      ${blocBulletin(choix.jour)}${aide()}<ul class="lignes">${lignes}</ul>${grille}`;
+    const o = $(".onglets"), a = $('.onglet[aria-selected="true"]');
+    if (o.scrollWidth > o.clientWidth && a) o.scrollLeft = a.offsetLeft - (o.clientWidth - a.offsetWidth) / 2;
   }
 
   /* ---------- Détail ---------- */
@@ -214,6 +225,7 @@
     const y = scrollY; afficher(); scrollTo(0, y);
     const cle = Object.keys(b.dataset)[0]; const f = [...document.querySelectorAll(`[data-${cle}="${b.dataset[cle]}"]`)].find(x => x.offsetParent); if (f) f.focus({ preventScroll: true });
   });
+  document.addEventListener("toggle", e => { if (e.target.matches && e.target.matches(".aide")) choix.aide = e.target.open; }, true);
   document.addEventListener("visibilitychange", () => { if (!document.hidden && E && Date.now() - (E.M.hrdps.pris || 0) > C.cacheMinutes * 6e4) charger(); });
   charger();
 })();
