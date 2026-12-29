@@ -75,7 +75,11 @@
   const puces = d => d.map(f => `<span class="puce ${f.niveau}" title="${esc(f.txt)}">${esc(f.nom)}<span hidden> ${f.niveau}</span></span>`).join("");
   const temp = r => nb(r.tMin) === nb(r.tMax) ? nb(r.tMax) + "°" : `${nb(r.tMin)} à ${nb(r.tMax)}°`;
   const neige = r => `n${L.palier(r.neige, C)}`;
-  const tombee = p => p.complet ? `<strong>${nb(p.neige)} cm</strong> tombés en 7 jours${p.degelSommet ? `, dégel ${p.degelSommet}&nbsp;h` : ""}` : "7 derniers jours non disponibles";
+  /* Pluie : une décimale sous 10 mm, pour ne pas cacher une petite pluie ; colorée dès le seuil jaune. */
+  const mm = v => !ok(v) ? "–" : v < 0.05 ? "0" : v < 9.95 ? nb(v, 1) : nb(v);
+  const mouille = v => ok(v) && v >= C.seuils.pluie.jaune ? "pl" : "sec";
+  const caseJour = (x, date, tend) => `<div><div class="neige ${x.complet ? neige(x) : ""} ${tend ? "tend" : ""}"><small>${date}</small>${x.complet ? nb(x.neige) + "<small>cm</small>" : "–"}</div><div class="mm ${mouille(x.pluie)}">${x.complet ? mm(x.pluie) + " mm" : "–"}</div></div>`;
+  const tombee = p => p.complet ? `7 j : <strong>${nb(p.neige)} cm</strong>, pluie <strong class="${mouille(p.pluie)}">${mm(p.pluie)} mm</strong>${p.degelSommet ? `, dégel ${p.degelSommet}&nbsp;h` : ""}` : "7 derniers jours non disponibles";
   const nomsModeles = r => r.modeles.map(m => m.toUpperCase()).join(" + ");
   const etatBul = z => z.bul === false ? "Aucun bulletin pour ce secteur – évaluez le terrain vous-même" : z.bul === null ? "Couverture du bulletin non vérifiée – consultez Avalanche Québec" : "";
   const courtBul = z => z.bul === false ? "Aucun bulletin" : z.bul === null ? "Bulletin non vérifié" : "";
@@ -96,7 +100,8 @@
     return `<details class="aide" ${choix.aide ? "open" : ""}><summary>Comment lire</summary><div>
       <p class="cle">Neige nouvelle : <span class="n1">${n[0]} cm et +</span> <span class="n2">${n[1]} cm et +</span> <span class="n3">${n[2]} cm et +</span></p>
       <p><strong>Neige</strong> : au sommet, 24 h jusqu'à ${C.heureFin} h. <strong>Vent, rafales et température</strong> : au sommet, de ${C.heureDebut} h à ${C.heureFin} h.</p>
-      <p><strong>Tombés en 7 jours</strong> : aujourd'hui et les 6 jours d'avant, selon le modèle, sans tassement ni fonte. Les heures de dégel sont celles au sommet.</p>
+      <p><strong>Pluie</strong> : en mm, même période que la neige, au point le plus arrosé entre la base et le sommet. En orange dès ${nb(s.pluie.jaune, 1)} mm.</p>
+      <p><strong>7 j</strong>, ce qui est tombé : aujourd'hui et les 6 jours d'avant, selon le modèle, sans tassement ni fonte. Les heures de dégel sont celles au sommet.</p>
       <p><strong>Drapeaux</strong> (jaune / rouge) : vent ${s.vent.jaune} / ${s.vent.rouge} km/h, rafales ${s.rafales.jaune} / ${s.rafales.rouge} km/h, pluie ${nb(s.pluie.jaune, 1)} / ${nb(s.pluie.rouge)} mm, ressenti ${nb(s.ressenti.jaune)} / ${nb(s.ressenti.rouge)}, dégel à la base / au sommet, neige + vent dès ${s.neigeVent.neige} cm et ${s.neigeVent.vent} km/h.</p>
       <p><strong>Tendance</strong> (contour pointillé) : modèle GDPS, trop grossier pour décider.</p>
       <p><strong>Sorties des modèles</strong> : ${L.MODELES.map(sortie).join(", ")}.</p></div></details>`;
@@ -121,17 +126,17 @@
     if (choix.tri === "tombee") zs.sort((a, b) => (b.P.neige ?? -1) - (a.P.neige ?? -1));
     const onglets = E.jours.map((j, k) => {
       const t = E.zones.some(z => z.J[k].tendance), n = E.zones.filter(z => z.J[k].drapeaux.some(f => f.niveau === "rouge")).length;
-      const top = E.zones.map(z => z.J[k]).filter(r => r.complet).reduce((a, r) => r.neige > (a.neige ?? -1) ? r : a, {});
-      return `<button class="onglet ${t ? "tendance" : ""}" role="tab" aria-selected="${j === choix.jour}" data-jour="${j}">${k ? esc(nomJour(j, { weekday: "short" })) : "auj."}<b>${+j.slice(8)}</b>${top.complet ? `<em class="${neige(top)}" aria-label="jusqu'à ${nb(top.neige)} cm de neige">${nb(top.neige)}<small>cm</small></em>` : ""}<i>${t ? "tend." : n ? `<span aria-label="${n} zones avec drapeau rouge">▲ ${n}</span>` : ""}</i></button>`;
+      const top = E.zones.map(z => z.J[k]).filter(r => r.complet).reduce((a, r) => r.neige > (a.neige ?? -1) ? r : a, {}), eau = Math.max(-1, ...E.zones.map(z => z.J[k].pluie ?? -1));
+      return `<button class="onglet ${t ? "tendance" : ""}" role="tab" aria-selected="${j === choix.jour}" data-jour="${j}">${k ? esc(nomJour(j, { weekday: "short" })) : "auj."}<b>${+j.slice(8)}</b>${top.complet ? `<em class="${neige(top)}" aria-label="jusqu'à ${nb(top.neige)} cm de neige">${nb(top.neige)}<small>cm</small></em><span class="mm ${mouille(eau)}" aria-label="jusqu'à ${mm(eau)} mm de pluie">${mm(eau)}<small>mm</small></span>` : ""}<i>${t ? "tend." : n ? `<span aria-label="${n} zones avec drapeau rouge">▲ ${n}</span>` : ""}</i></button>`;
     }).join("");
     const lignes = zs.map(z => {
       const r = z.J[i];
       return `<li class="ligne ${r.tendance ? "pale" : ""}"><a href="#zone-${z.id}"><h3>${esc(z.nom)}<small>${z.base[2]}–${z.sommet[2]} m</small></h3>` +
-        (r.complet ? `<div class="val neige ${neige(r)}">${nb(r.neige)} cm<small>neige 24 h</small></div><div class="val">${nb(r.vent)} / ${nb(r.rafales)}<small>vent / rafales km/h</small></div><div class="val">${temp(r)}<small>au sommet</small></div>${r.drapeaux.length ? `<div class="puces">${puces(r.drapeaux)}</div>` : ""}` : `<div class="puces">Données non disponibles pour ce jour</div>`) +
+        (r.complet ? `<div class="val neige ${neige(r)}">${nb(r.neige)} cm<small>neige 24 h</small></div><div class="val"><span class="${mouille(r.pluie)}">${mm(r.pluie)} mm</span><small>pluie 24 h</small></div><div class="val">${nb(r.vent)} / ${nb(r.rafales)}<small>vent / raf. km/h</small></div><div class="val">${temp(r)}<small>au sommet</small></div>${r.drapeaux.length ? `<div class="puces">${puces(r.drapeaux)}</div>` : ""}` : `<div class="puces">Données non disponibles pour ce jour</div>`) +
         `<div class="infos"><span>${tombee(z.P)}</span>${r.complet && !r.drapeaux.length ? "<span>Aucun seuil dépassé</span>" : ""}${courtBul(z) ? `<span class="sansbulletin">${courtBul(z)}</span>` : ""}</div></a></li>`;
     }).join("");
     const grille = `<table class="grille"><thead><tr><th>Zone</th>${E.jours.map((j, k) => { const x = E.zones[0].J[k]; return `<th><button class="jour" data-jour="${j}" aria-pressed="${j === choix.jour}">${esc(nomJour(j, { weekday: "long", day: "numeric" }))}</button><small>${x.complet ? nomsModeles(x) + (x.tendance ? ", tendance" : "") : "–"}</small></th>`; }).join("")}</tr></thead><tbody>` +
-      zs.map(z => `<tr><th scope="row" class="zone"><a href="#zone-${z.id}">${esc(z.nom)}</a><small>${z.base[2]}–${z.sommet[2]} m</small><div class="tombee">${tombee(z.P)}</div>${courtBul(z) ? `<small>${courtBul(z)}</small>` : ""}</th>` + z.J.map(r => `<td class="${r.tendance ? "pale" : ""}">` + (r.complet ? `<div class="neige ${neige(r)}"><small>Neige</small> ${nb(r.neige)} cm</div><dl class="chiffres"><dt>Vent</dt><dd>${nb(r.vent)} km/h</dd><dt>Rafales</dt><dd>${nb(r.rafales)} km/h</dd><dt>Temp.</dt><dd>${temp(r)}</dd></dl><div class="puces">${puces(r.drapeaux)}</div>` : "–") + "</td>").join("") + "</tr>").join("") + "</tbody></table>";
+      zs.map(z => `<tr><th scope="row" class="zone"><a href="#zone-${z.id}">${esc(z.nom)}</a><small>${z.base[2]}–${z.sommet[2]} m</small><div class="tombee">${tombee(z.P)}</div>${courtBul(z) ? `<small>${courtBul(z)}</small>` : ""}</th>` + z.J.map(r => `<td class="${r.tendance ? "pale" : ""}">` + (r.complet ? `<div class="neige ${neige(r)}"><small>Neige</small> ${nb(r.neige)} cm</div><dl class="chiffres"><dt>Pluie</dt><dd class="${mouille(r.pluie)}">${mm(r.pluie)} mm</dd><dt>Vent</dt><dd>${nb(r.vent)} km/h</dd><dt>Rafales</dt><dd>${nb(r.rafales)} km/h</dd><dt>Temp.</dt><dd>${temp(r)}</dd></dl><div class="puces">${puces(r.drapeaux)}</div>` : "–") + "</td>").join("") + "</tr>").join("") + "</tbody></table>";
     const x = E.zones[0].J[i];
     $("#accueil").innerHTML = `<div class="onglets" role="tablist" aria-label="Jour">${onglets}</div>
       <div class="barre"><h2 class="jourseul">${esc(nomJour(choix.jour, { weekday: "long", day: "numeric", month: "long" }))}</h2>
@@ -150,9 +155,9 @@
     $("#detail").innerHTML = `<a class="retour" href="#">← Toutes les zones</a><h2>${esc(z.nom)}</h2><p class="sous">Base ${z.base[2]} m, sommet ${z.sommet[2]} m</p>
       <div class="liens"><a href="${spot(p)}">SpotWx sommet</a><a href="${spot(z.base)}">SpotWx base</a><a href="${lien(E.b.url && z.bul ? E.b.url : C.liens.bulletin)}">Avalanche Québec</a>${z.acces ? `<a href="${lien(C.liens.acces)}">Vérifier l'accès (caribou, laissez-passer)</a>` : ""}</div>
       ${z.bul ? blocBulletin(choix.jour) : `<div class="bulletin">${esc(etatBul(z))}</div>`}
-      <h3>Neige tombée en 7 jours${z.P.complet ? ` : ${nb(z.P.neige)} cm` : ""}</h3><p class="sous">Au sommet, selon le modèle, sans tassement ni fonte. Ce n'est pas l'épaisseur au sol.${z.P.degelSommet ? ` Dégel au sommet pendant ${z.P.degelSommet} h.` : ""}</p>
-      <div class="semaine">${z.P.jours.map(x => `<div class="neige ${x.complet ? neige(x) : ""}"><small>${deuxLignes(x.date, x.auj)}</small>${x.complet ? nb(x.neige) + "<small>cm</small>" : "–"}</div>`).join("")}</div>
-      <h3>Neige prévue par jour, au sommet</h3><div class="semaine">${z.J.map(x => `<div class="neige ${x.complet ? neige(x) : ""} ${x.tendance ? "tend" : ""}"><small>${deuxLignes(x.date)}</small>${x.complet ? nb(x.neige) + "<small>cm</small>" : "–"}</div>`).join("")}</div>
+      <h3>Tombé en 7 jours${z.P.complet ? ` : ${nb(z.P.neige)} cm de neige, ${mm(z.P.pluie)} mm de pluie` : ""}</h3><p class="sous">Selon le modèle. Neige au sommet, sans tassement ni fonte. Ce n'est pas l'épaisseur au sol.${z.P.degelSommet ? ` Dégel au sommet pendant ${z.P.degelSommet} h.` : ""}</p>
+      <div class="semaine">${z.P.jours.map(x => caseJour(x, deuxLignes(x.date, x.auj))).join("")}</div>
+      <h3>Neige et pluie prévues par jour</h3><p class="sous">Neige au sommet ; pluie au point le plus arrosé, base ou sommet.</p><div class="semaine">${z.J.map(x => caseJour(x, deuxLignes(x.date), x.tendance)).join("")}</div>
       <h3>Drapeaux, ${esc(nomJour(choix.jour, { weekday: "long", day: "numeric" }))}</h3><div class="${r.tendance ? "pale" : ""}">${r.complet ? r.drapeaux.map(f => `<p style="margin:4px 0"><span class="puce ${f.niveau}">${esc(f.nom)}</span> ${esc(f.txt)}</p>`).join("") || "<p>Aucun seuil dépassé.</p>" : "<p>Données non disponibles.</p>"}</div>
       <div class="barre" style="margin-top:22px"><h2 style="margin:0;font-size:23px">Heure par heure</h2><div class="tri" role="group" aria-label="Durée"><button data-plage="48" aria-pressed="${choix.plage === 48}">48 h</button><button data-plage="168" aria-pressed="${choix.plage === 168}">7 jours</button></div></div>
       <div class="lecture" aria-live="off"></div><div class="graphiques"></div>
